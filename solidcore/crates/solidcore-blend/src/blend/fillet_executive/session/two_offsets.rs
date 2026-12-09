@@ -1021,7 +1021,13 @@ impl FilletSession<'_> {
             // Different planar wedges cannot share an offset while retaining the requested
             // setback. Between these anchors a curved edge solves the offset at each station
             // so it meets the planar rails at their common wedge, even on a shifted side seam.
-            let stationwise = conflicting_planes
+            // EXPERIMENT (#26005): a chain with no planar edge whose wedges differ
+            let spread = on_chain
+                .iter()
+                .filter_map(|&i| wedges.get(i).copied())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), w| (lo.min(w), hi.max(w)));
+            let varies = !on_chain.iter().any(planes) && spread.1 - spread.0 > 1e-9;
+            let stationwise = (conflicting_planes || varies)
                 && uniform
                 && matches!(size, ChamferSize::Distances([a, b]) if a == b);
             measured.push((wedge, stationwise));
