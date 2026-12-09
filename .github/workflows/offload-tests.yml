@@ -1,0 +1,40 @@
+# Scratch workflow for the fork only. Lives on ci-offload/* branches, never in a PR.
+name: Offload tests
+
+on:
+  push:
+    branches: ["ci-offload/**"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, experiment]
+    defaults:
+      run:
+        working-directory: solidcore
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        working-directory: .
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: solidcore
+          key: ${{ matrix.variant }}
+      - name: Baseline drops the experiment
+        if: matrix.variant == 'baseline'
+        run: git show f6b0129426:solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/two_offsets.rs > crates/solidcore-blend/src/blend/fillet_executive/session/two_offsets.rs
+      - name: The #26005 test
+        run: cargo nextest run -p solidcore-ops --test blend --no-fail-fast -E 'test(a_tangent_chain_chamfers_each_run_at_its_own_faces_angle)'
+      - name: All blend tests
+        if: matrix.variant == 'experiment' && (success() || failure())
+        run: cargo nextest run -p solidcore-ops --test blend -p solidcore-blend --no-fail-fast
