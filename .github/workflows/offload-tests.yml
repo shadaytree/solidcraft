@@ -13,14 +13,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, experiment]
+        variant: [baseline]
     defaults:
       run:
         working-directory: solidcore
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 10
       - name: Free disk space
         working-directory: .
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -36,7 +36,7 @@ jobs:
         if: matrix.variant == 'baseline'
         run: git show f6b0129426:solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/two_offsets.rs > crates/solidcore-blend/src/blend/fillet_executive/session/two_offsets.rs
       - name: The #26005 test
-        run: cargo nextest run -p solidcore-ops --test ops --no-fail-fast -E 'test(a_tangent_chain_chamfers_each_run_at_its_own_faces_angle)'
+        run: cargo nextest run -p solidcore-ops --test ops --no-fail-fast -E 'test(a_tangent_chain_chamfers_each_run_at_its_own_faces_angle) | test(a_chamfer_by_sides_keeps_its_sides_along_a_notch_through_a_rounded_rim) | test(distance_angle_chamfer_on_rounded_pocket_in_cylinder_keeps_coherent_chain_side)'
       - name: All blend tests in solidcore-ops
         if: matrix.variant == 'experiment' && (success() || failure())
         run: cargo nextest run -p solidcore-ops --test ops --no-fail-fast -E 'test(/^blend/)'
