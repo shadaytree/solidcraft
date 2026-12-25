@@ -2073,6 +2073,7 @@ fn numbered_names(s: &Session, olds: &[String], name: &str) -> Vec<String> {
     // Sets, not lists: with up to MAX_RENAMED_BODIES bodies, each trying many candidates, a
     // linear search per candidate would make the command cubic in the list.
     let mut taken: HashSet<&str> = st.bodies.iter().map(|b| b.name.as_str()).chain(olds.iter().map(String::as_str)).collect();
+    taken.extend(pinned_body_name_slots(&s.doc));
     for f in &s.doc.features {
         if let FeatureKind::Remove { bodies } = &f.kind {
             taken.extend(bodies.iter().map(|b| b.0.as_str()));
@@ -2093,6 +2094,32 @@ fn numbered_names(s: &Session, olds: &[String], name: &str) -> Vec<String> {
     out
 }
 
+/// Every non-empty name stored on a feature's body slots (including suppressed makers and
+/// features past the history marker), for rename checks and numbered batch renames.
+fn pinned_body_name_slots(doc: &solidcraft_doc::Document) -> Vec<&str> {
+    doc.features
+        .iter()
+        .flat_map(|f| f.body_names.iter().map(|n| n.as_str()))
+        .filter(|n| !n.trim().is_empty())
+        .collect()
+}
+
+/// A feature other than `renaming_feature` whose stored body slot still holds `name` though
+/// that body is not in the model now (suppressed, rolled back, or otherwise inactive).
+fn inactive_body_name_holder<'a>(
+    doc: &'a solidcraft_doc::Document,
+    state: &solidcraft_doc::ModelState,
+    name: &str,
+    renaming_feature: u64,
+) -> Option<&'a solidcraft_doc::Feature> {
+    if state.body(name).is_some() {
+        return None;
+    }
+    doc.features.iter().find(|f| {
+        f.id != renaming_feature && f.body_names.iter().any(|n| n.trim() == name)
+    })
+}
+
 /// Rename the body `given` (or the body a placed copy's name shows) to `name`.
 pub(super) fn rename_one(s: &mut Session, cmd: &str, given: &str, name: &str) -> Result<BodyRenamed> {
     // A placed copy's name (`KB (K:2)`, the name the browser lists a pasted placement's body by)
@@ -2108,6 +2135,9 @@ pub(super) fn rename_one(s: &mut Session, cmd: &str, given: &str, name: &str) ->
     let b = st.body(&old).ok_or_else(|| bad(cmd, format!("no body `{old}`")))?;
     if st.body(name).is_some() {
         return Err(bad(cmd, format!("another body is called `{name}`")));
+    }
+    if let Some(f) = inactive_body_name_holder(&s.doc, &st, name, b.feature) {
+        return Err(bad(cmd, format!("`{name}` is still used by feature `{}`; choose a different body name", f.name)));
     }
     // Remove keeps a name even after its body leaves the current state. Reusing it would
     // redirect that feature to this body on rebuild (#6042). Inactive removals must keep
@@ -3437,6 +3467,44 @@ mod tests {
                 run(&mut s, "timeline.suppress", json!({"features": ["Cube", "RemoveCube"], "suppressed": false}));
             }
             assert_eq!(names(&s), ["Plate"]);
+            assert!(s.model.results.iter().all(|r| r.error.is_none()));
+        }
+    }
+
+    /// #40709: a name held by a suppressed or rolled-back body must not be taken by another rename.
+    #[test]
+    fn renaming_a_body_cannot_take_a_suppressed_bodys_name() {
+        let volume = |s: &Session, body: &str| -> f64 {
+            let b = s.model.state().body(body).expect(body);
+            crate::cmd::inspect::measure_json(b)["volume_mm3"].as_f64().unwrap()
+        };
+        for rollback in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 9.97, "width": 10.46, "height": 11.09, "operation": "new", "body_name": "A", "name": "BoxA"}));
+            run(&mut s, "solid.box", json!({"corner": [8, 0, 0], "length": 11.65, "width": 10.77, "height": 10.97, "operation": "new", "body_name": "B", "name": "BoxB"}));
+            run(&mut s, "solid.box", json!({"corner": [16, 0, 0], "length": 11.62, "width": 8.13, "height": 8.32, "operation": "new", "body_name": "C", "name": "BoxC"}));
+            run(&mut s, "solid.box", json!({"corner": [24, 0, 0], "length": 9.84, "width": 11.68, "height": 11.88, "operation": "new", "body_name": "D", "name": "BoxD"}));
+            run(&mut s, "solid.box", json!({"corner": [32, 0, 0], "length": 9.66, "width": 9.51, "height": 9.69, "operation": "new", "body_name": "E", "name": "BoxE"}));
+            run(&mut s, "solid.box", json!({"corner": [40, 0, 0], "length": 9.27, "width": 11.44, "height": 11.97, "operation": "new", "body_name": "F", "name": "BoxF"}));
+            run(&mut s, "solid.combine", json!({"target": "C", "tools": ["D"], "operation": "cut", "name": "Do0"}));
+            run(&mut s, "solid.combine", json!({"target": "E", "tools": ["C"], "operation": "cut", "name": "Do1"}));
+            if rollback {
+                let box_b = s.doc.features.iter().position(|f| f.name == "BoxB").unwrap();
+                run(&mut s, "timeline.rollback", json!({"position": box_b}));
+            } else {
+                run(&mut s, "timeline.suppress", json!({"features": ["BoxB"], "suppressed": true}));
+            }
+            let before = serde_json::to_value(&*s.doc).unwrap();
+            let error = s.execute("body.rename", &json!({"body": "E", "name": "B"})).unwrap_err().to_string();
+            assert!(error.contains("BoxB"), "{error}");
+            assert_eq!(serde_json::to_value(&*s.doc).unwrap(), before);
+            if rollback {
+                run(&mut s, "timeline.rollback", json!({"position": "end"}));
+            } else {
+                run(&mut s, "timeline.suppress", json!({"features": ["BoxB"], "suppressed": false}));
+            }
+            assert!((volume(&s, "B") - 1376.411).abs() < 0.1, "box B keeps its volume");
+            assert!((volume(&s, "E") - 890.187).abs() < 0.1, "box E keeps its volume");
             assert!(s.model.results.iter().all(|r| r.error.is_none()));
         }
     }
