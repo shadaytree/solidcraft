@@ -3474,9 +3474,8 @@ mod tests {
     /// #40709: a name held by a suppressed or rolled-back body must not be taken by another rename.
     #[test]
     fn renaming_a_body_cannot_take_a_suppressed_bodys_name() {
-        let volume = |s: &Session, body: &str| -> f64 {
-            let b = s.model.state().body(body).expect(body);
-            crate::cmd::inspect::measure_json(b)["volume_mm3"].as_f64().unwrap()
+        let volume = |s: &mut Session, body: &str| -> f64 {
+            run(s, "inspect.measure", json!({"bodies": [body]}))["total"]["volume_mm3"].as_f64().unwrap()
         };
         for rollback in [false, true] {
             let mut s = Session::default();
@@ -3488,14 +3487,20 @@ mod tests {
             run(&mut s, "solid.box", json!({"corner": [40, 0, 0], "length": 9.27, "width": 11.44, "height": 11.97, "operation": "new", "body_name": "F", "name": "BoxF"}));
             run(&mut s, "solid.combine", json!({"target": "C", "tools": ["D"], "operation": "cut", "name": "Do0"}));
             run(&mut s, "solid.combine", json!({"target": "E", "tools": ["C"], "operation": "cut", "name": "Do1"}));
-            if rollback {
-                let box_b = s.doc.features.iter().position(|f| f.name == "BoxB").unwrap();
+            let (rename_body, rename_name) = if rollback {
+                // History marker before BoxB: only the first body is in the model; BoxB still owns the name.
+                let box_b = s.doc.feature_index(s.doc.features.iter().find(|f| f.name == "BoxB").unwrap().id).unwrap();
                 run(&mut s, "timeline.rollback", json!({"position": box_b}));
+                ("A", "B")
             } else {
                 run(&mut s, "timeline.suppress", json!({"features": ["BoxB"], "suppressed": true}));
-            }
+                ("E", "B")
+            };
             let before = serde_json::to_value(&*s.doc).unwrap();
-            let error = s.execute("body.rename", &json!({"body": "E", "name": "B"})).unwrap_err().to_string();
+            let error = s
+                .execute("body.rename", &json!({"body": rename_body, "name": rename_name}))
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("BoxB"), "{error}");
             assert_eq!(serde_json::to_value(&*s.doc).unwrap(), before);
             if rollback {
@@ -3503,8 +3508,8 @@ mod tests {
             } else {
                 run(&mut s, "timeline.suppress", json!({"features": ["BoxB"], "suppressed": false}));
             }
-            assert!((volume(&s, "B") - 1376.411).abs() < 0.1, "box B keeps its volume");
-            assert!((volume(&s, "E") - 890.187).abs() < 0.1, "box E keeps its volume");
+            assert!((volume(&mut s, "B") - 1376.411).abs() < 0.1, "box B keeps its volume");
+            assert!((volume(&mut s, "E") - 890.187).abs() < 0.1, "box E keeps its volume");
             assert!(s.model.results.iter().all(|r| r.error.is_none()));
         }
     }
