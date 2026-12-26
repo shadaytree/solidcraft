@@ -3566,11 +3566,7 @@ fn numbered_names(s: &Session, olds: &[String], name: &str) -> Vec<String> {
 /// Every non-empty name stored on a feature's body slots (including suppressed makers and
 /// features past the history marker), for rename checks and numbered batch renames.
 fn pinned_body_name_slots(doc: &solidcraft_doc::Document) -> Vec<&str> {
-    doc.features
-        .iter()
-        .flat_map(|f| f.body_names.iter().map(|n| n.as_str()))
-        .filter(|n| !n.trim().is_empty())
-        .collect()
+    doc.features.iter().flat_map(|f| f.body_names.iter().map(|n| n.as_str())).filter(|n| !n.trim().is_empty()).collect()
 }
 
 /// A feature other than `renaming_feature` whose stored body slot still holds `name` though
@@ -3584,9 +3580,7 @@ fn inactive_body_name_holder<'a>(
     if state.body(name).is_some() {
         return None;
     }
-    doc.features.iter().find(|f| {
-        f.id != renaming_feature && f.body_names.iter().any(|n| n.trim() == name)
-    })
+    doc.features.iter().find(|f| f.id != renaming_feature && f.body_names.iter().any(|n| n.trim() == name))
 }
 
 /// What [`move_removed_body_aside`] did with a name a Remove feature may keep.
@@ -6269,17 +6263,40 @@ mod tests {
     /// #40709: a name held by a suppressed or rolled-back body must not be taken by another rename.
     #[test]
     fn renaming_a_body_cannot_take_a_suppressed_bodys_name() {
-        let volume = |s: &mut Session, body: &str| -> f64 {
-            run(s, "inspect.measure", json!({"bodies": [body]}))["total"]["volume_mm3"].as_f64().unwrap()
-        };
+        let volume =
+            |s: &mut Session, body: &str| -> f64 { run(s, "inspect.measure", json!({"bodies": [body]}))["total"]["volume_mm3"].as_f64().unwrap() };
         for rollback in [false, true] {
             let mut s = Session::default();
-            run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 9.97, "width": 10.46, "height": 11.09, "operation": "new", "body_name": "A", "name": "BoxA"}));
-            run(&mut s, "solid.box", json!({"corner": [8, 0, 0], "length": 11.65, "width": 10.77, "height": 10.97, "operation": "new", "body_name": "B", "name": "BoxB"}));
-            run(&mut s, "solid.box", json!({"corner": [16, 0, 0], "length": 11.62, "width": 8.13, "height": 8.32, "operation": "new", "body_name": "C", "name": "BoxC"}));
-            run(&mut s, "solid.box", json!({"corner": [24, 0, 0], "length": 9.84, "width": 11.68, "height": 11.88, "operation": "new", "body_name": "D", "name": "BoxD"}));
-            run(&mut s, "solid.box", json!({"corner": [32, 0, 0], "length": 9.66, "width": 9.51, "height": 9.69, "operation": "new", "body_name": "E", "name": "BoxE"}));
-            run(&mut s, "solid.box", json!({"corner": [40, 0, 0], "length": 9.27, "width": 11.44, "height": 11.97, "operation": "new", "body_name": "F", "name": "BoxF"}));
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [0, 0, 0], "length": 9.97, "width": 10.46, "height": 11.09, "operation": "new", "body_name": "A", "name": "BoxA"}),
+            );
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [8, 0, 0], "length": 11.65, "width": 10.77, "height": 10.97, "operation": "new", "body_name": "B", "name": "BoxB"}),
+            );
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [16, 0, 0], "length": 11.62, "width": 8.13, "height": 8.32, "operation": "new", "body_name": "C", "name": "BoxC"}),
+            );
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [24, 0, 0], "length": 9.84, "width": 11.68, "height": 11.88, "operation": "new", "body_name": "D", "name": "BoxD"}),
+            );
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [32, 0, 0], "length": 9.66, "width": 9.51, "height": 9.69, "operation": "new", "body_name": "E", "name": "BoxE"}),
+            );
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [40, 0, 0], "length": 9.27, "width": 11.44, "height": 11.97, "operation": "new", "body_name": "F", "name": "BoxF"}),
+            );
             run(&mut s, "solid.combine", json!({"target": "C", "tools": ["D"], "operation": "cut", "name": "Do0"}));
             run(&mut s, "solid.combine", json!({"target": "E", "tools": ["C"], "operation": "cut", "name": "Do1"}));
             let (rename_body, rename_name) = if rollback {
@@ -6292,10 +6309,7 @@ mod tests {
                 ("E", "B")
             };
             let before = serde_json::to_value(&*s.doc).unwrap();
-            let error = s
-                .execute("body.rename", &json!({"body": rename_body, "name": rename_name}))
-                .unwrap_err()
-                .to_string();
+            let error = s.execute("body.rename", &json!({"body": rename_body, "name": rename_name})).unwrap_err().to_string();
             assert!(error.contains("BoxB"), "{error}");
             assert_eq!(serde_json::to_value(&*s.doc).unwrap(), before);
             if rollback {
