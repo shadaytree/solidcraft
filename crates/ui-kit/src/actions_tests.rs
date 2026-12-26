@@ -438,3 +438,52 @@ fn icon_toggle_paints_and_reports_its_on_state() {
         assert!(clicked.get(), "on {on}: a click reaches the caller");
     }
 }
+
+#[test]
+fn icon_label_and_compact_buttons_show_the_keyboard_focus() {
+    use egui::{RawInput, Response, StrokeKind};
+
+    fn inside_stroke_rings(output: &egui::FullOutput, rect: egui::Rect) -> usize {
+        output
+            .shapes
+            .iter()
+            .filter(
+                |shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.rect == rect && r.stroke.width > 0.0 && r.stroke_kind == StrokeKind::Inside),
+            )
+            .count()
+    }
+
+    fn assert_keyboard_focus_adds_outline(case: &str, idle_rings: usize, draw_widget: impl Fn(&mut Ui) -> Response) {
+        let ctx = crate::test_support::context();
+        let id = std::cell::Cell::new(egui::Id::NULL);
+        let target = std::cell::Cell::new(egui::Rect::NOTHING);
+        let draw = |ui: &mut Ui| {
+            let response = draw_widget(ui);
+            id.set(response.id);
+            target.set(response.rect);
+        };
+        let idle = crate::test_support::raw_frame(&ctx, RawInput::default(), |ui| scope(ui, draw));
+        assert_eq!(inside_stroke_rings(&idle, target.get()), idle_rings, "{case}: idle rings");
+        ctx.memory_mut(|m| m.request_focus(id.get()));
+        let focused = crate::test_support::raw_frame(&ctx, RawInput::default(), |ui| scope(ui, draw));
+        assert!(inside_stroke_rings(&focused, target.get()) > idle_rings, "{case}: keyboard focus must add the standard outline");
+    }
+
+    let previous = solidcraft_theme::is_dark();
+    for dark in [false, true] {
+        solidcraft_theme::set_dark(dark);
+        let theme = if dark { "dark" } else { "light" };
+        assert_keyboard_focus_adds_outline(&format!("compact button, {theme}"), 0, |ui| compact_button(ui, "…", "More", true, false));
+        assert_keyboard_focus_adds_outline(&format!("secondary icon label, {theme}"), 1, |ui| {
+            icon_label_button(ui, "Rebuild All", "refresh", true, false)
+        });
+        assert_keyboard_focus_adds_outline(&format!("primary icon label, {theme}"), 0, |ui| {
+            icon_label_action(ui, "Rebuild All", Some("refresh"), true, true)
+        });
+        assert_keyboard_focus_adds_outline(&format!("danger icon label, {theme}"), 1, |ui| icon_label_button(ui, "Delete", "trash", true, true));
+        assert_keyboard_focus_adds_outline(&format!("compact icon label, {theme}"), 1, |ui| {
+            compact_icon_label_button(ui, "Open", "open-drawing", true)
+        });
+    }
+    solidcraft_theme::set_dark(previous);
+}

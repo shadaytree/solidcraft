@@ -1040,8 +1040,12 @@ fn compact_button_presentation(ui: &mut Ui, glyph: &str, tooltip: &str, enabled:
                 };
                 ui.painter().rect_filled(rect, t.control_radius, fill);
             }
-            if toggle && response.has_focus() {
-                ui.painter().rect_stroke(rect, t.control_radius, egui::Stroke::new(1.5, t.form_primary), egui::StrokeKind::Inside);
+            if response.has_focus() {
+                if toggle {
+                    ui.painter().rect_stroke(rect, t.control_radius, egui::Stroke::new(1.5, t.form_primary), egui::StrokeKind::Inside);
+                } else {
+                    ui.painter().add(native_button_focus(ui, &response, rect));
+                }
             }
             let ink = if !ui.is_enabled() {
                 t.form_dim.gamma_multiply(0.35)
@@ -1212,6 +1216,9 @@ fn icon_label_presentation(ui: &mut Ui, label: &str, icon: Option<&str>, enabled
             ink,
             false,
         );
+        if response.has_focus() {
+            painter.add(native_button_focus(ui, &response, rect));
+        }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         pointer_on_hover(ui, &response);
         response
