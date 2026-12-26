@@ -452,6 +452,10 @@ fn rim_edges(
         match bend_making(sheet, r).or_else(|| contour_bend(sheet, recipes, r)) {
             None => out.push((a, b, sketch_line(sheet, curves, r, a, b), k)),
             Some((an, (lo, hi))) => {
+                if let Some(edge) = sketch_line(sheet, curves, r, a, b) {
+                    out.push((a, b, Some(edge), k));
+                    continue;
+                }
                 let along = |p: Vec2| (p - an.origin).dot(an.dir);
                 match edge_of_bend(sheet, &outline, an, (lo, hi), a, b) {
                     // Nearer the bend: its stretches past the bend's ends (the bend runs on within them).
@@ -680,8 +684,9 @@ impl SurfaceSheet {
         let made = match bend_making(&self.sheet, r).or_else(|| contour_bend(&self.sheet, &self.recipes, r)) {
             None => sketch_line(&self.sheet, &self.sketch_curves, r, a, b),
             Some((an, span)) => {
-                let outline: Vec<(Vec2, Vec2)> = outline.iter().map(|(_, line)| *line).collect();
-                edge_of_bend(&self.sheet, &outline, an, span, a, b)
+                let outline_lines: Vec<(Vec2, Vec2)> = outline.iter().map(|(_, line)| *line).collect();
+                sketch_line(&self.sheet, &self.sketch_curves, r, a, b)
+                    .or_else(|| edge_of_bend(&self.sheet, &outline_lines, an, span, a, b))
             }
         };
         let edge = match made {

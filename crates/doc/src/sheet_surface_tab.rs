@@ -87,6 +87,38 @@ impl SurfaceSheet {
         }
     }
 
+    /// Records a tab sketch's lines on the panel it joined, in that panel's chart (see
+    /// [`crate::sheet_face_names::sketch_line`]), so rims on a bend-made panel keep the sketch
+    /// curve's name when the tab moves (#40861).
+    pub(crate) fn merge_tab_sketch_curves(
+        &mut self,
+        panel: usize,
+        sketch_plane: &Plane,
+        sketch: &solidcraft_sketch::Sketch,
+    ) -> Result<()> {
+        let dev = self.develop().map_err(|e| DocError::Invalid(e.to_string()))?;
+        let frames = crate::sheet_surface_cuts::frames(self, &dev)?;
+        let Some(frame) = frames.get(panel).and_then(|f| *f) else {
+            return err("the tab's panel has no chart");
+        };
+        let panel_key = self.sheet.panels.get(panel).ok_or_else(|| DocError::Invalid("tab".into()))?.name.clone();
+        let back = frame.inverse();
+        let map = |p: Vec2| {
+            let q = back.point(sketch_plane.to_world(p));
+            Vec2::new(q.x, q.y)
+        };
+        let ids: std::collections::HashSet<String> = sketch.curves.iter().map(|c| c.id.clone()).collect();
+        self.sketch_curves.retain(|(p, id, _, _)| p != &panel_key || !ids.contains(id));
+        for (ci, curve) in sketch.curves.iter().enumerate() {
+            for seg in sketch.segs(ci) {
+                if let Seg2::Line { a, b } = seg {
+                    self.sketch_curves.push((panel_key.clone(), curve.id.clone(), map(a), map(b)));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Joins `profile` (panel `i`'s chart) to panel `i`'s outline. Where it meets the sheet's
     /// cuts across joints (see [`Cut`]), it also gives back what they took there, as it fills a
     /// hole cut inside its panel (see [`Self::fill_cuts`]), or it is refused, with the reason.

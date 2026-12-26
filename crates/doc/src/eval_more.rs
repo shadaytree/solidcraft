@@ -3362,7 +3362,10 @@ pub(super) fn sheet_eval(
             for i in candidates {
                 let Some(mut sk) = st.surface_sheets.get(i).cloned() else { continue };
                 match sk.add_tab(&ss.plane, &regions) {
-                    Ok(_) => took.push((i, sk)),
+                    Ok(panel) => {
+                        sk.merge_tab_sketch_curves(panel, &ss.plane, &ss.sketch)?;
+                        took.push((i, sk));
+                    }
                     Err(e) => {
                         first_error.get_or_insert(e);
                     }
