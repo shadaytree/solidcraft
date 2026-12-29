@@ -614,7 +614,8 @@ fn sketch_line(sheet: &Sheet, curves: &[(String, String, Vec2, Vec2)], i: usize,
     let mine = sheet.panels.get(i).map(|p| p.name.as_str());
     curves
         .iter()
-        .find(|(panel, _, s, e)| Some(panel.as_str()) == mine && on(a, *s, *e) && on(b, *s, *e))
+        .filter(|(panel, _, s, e)| Some(panel.as_str()) == mine && on(a, *s, *e) && on(b, *s, *e))
+        .max_by_key(|(_, id, _, _)| u8::from(is_tab_sketch_curve_id(id)))
         .map(|(_, id, _, _)| RimEdge::Sketch { curve: id.clone() })
 }
 
@@ -652,6 +653,35 @@ fn edge_of_bend(
     (s0 < lo - small || s1 > hi + small).then_some(RimEdge::Past { at_origin: s0 < lo - small })
 }
 
+/// Plain sketch line ids (`l1`, `l2`, …) in a saved model edge name (`F2:side:l1|F2:top`).
+pub(crate) fn plain_sketch_curve_ids_in_model_edge_name(name: &str) -> Vec<String> {
+    const MARK: &str = ":side:l";
+    let mut out = Vec::new();
+    for part in name.split('|') {
+        let base = part.split(['#', '@']).next().unwrap_or(part);
+        let Some(idx) = base.find(MARK) else { continue };
+        let stem = &base[..idx];
+        if stem.is_empty() || stem.contains(':') {
+            continue;
+        }
+        let rest = &base[idx + MARK.len()..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            continue;
+        }
+        let id = format!("l{digits}");
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// A tab sketch line id (`F<feature>/<curve>`) in a saved model edge name (#40861).
+pub(crate) fn tab_sketch_curve_key_in_edge_name(name: &str) -> Option<&str> {
+    name.split(|c| c == '|' || c == ':').find(|part| is_tab_sketch_curve_id(part))
+}
+
 /// Tab sketch curve ids (`F<feature>/<curve>`), distinct from contour keys that use a sketch name.
 pub(crate) fn is_tab_sketch_curve_id(id: &str) -> bool {
     let Some(rest) = id.strip_prefix('F') else { return false };
@@ -686,9 +716,7 @@ fn rim_edge_at_segment(
         .collect();
     match bend_making(sheet, r).or_else(|| contour_bend(sheet, recipes, r)) {
         None => sketch_line(sheet, curves, r, a, b),
-        Some((an, span)) => {
-            sketch_line(sheet, curves, r, a, b).or_else(|| edge_of_bend(sheet, &outline_lines, an, span, a, b))
-        }
+        Some((an, span)) => sketch_line(sheet, curves, r, a, b).or_else(|| edge_of_bend(sheet, &outline_lines, an, span, a, b)),
     }
 }
 
@@ -723,6 +751,34 @@ impl SurfaceSheet {
         }
         out.push_str(rest);
         Some(out)
+    }
+
+    /// The panel chart edge a tab sketch line names on the sheet now (#40861).
+    pub(crate) fn chart_edge_for_tab_sketch_curve(&self, curve_key: &str) -> Option<(usize, Vec2, Vec2)> {
+        let (_, _, want_a, want_b) = self.sketch_curves.iter().find(|(_, id, _, _)| id == curve_key)?;
+        let small = self.sheet.thickness * 1e-3;
+        let mid = (*want_a + *want_b) * 0.5;
+        let same = |a: Vec2, b: Vec2, s: Vec2, e: Vec2| (a.dist(s) + b.dist(e)).min(a.dist(e) + b.dist(s)) <= small * 4.0;
+        let mut best: Option<(usize, Vec2, Vec2, f64)> = None;
+        for (i, panel) in self.sheet.panels.iter().enumerate() {
+            let segs = std::iter::once(&panel.region.outer).chain(&panel.region.holes).flat_map(|l| &l.segs);
+            for seg in segs {
+                let Seg2::Line { a, b } = *seg else { continue };
+                if a.dist(b) <= 1e-9 {
+                    continue;
+                }
+                let line = Seg2::Line { a, b };
+                let at = line.point_at(line.closest_param(mid).clamp(0.0, 1.0));
+                let d = mid.dist(at);
+                if same(a, b, *want_a, *want_b) || d <= small * 8.0 {
+                    let score = if same(a, b, *want_a, *want_b) { d } else { d + small * 10.0 };
+                    if best.as_ref().is_none_or(|(_, _, _, bd)| score < *bd) {
+                        best = Some((i, a, b, score));
+                    }
+                }
+            }
+        }
+        best.map(|(i, a, b, _)| (i, a, b))
     }
 
     /// The rim of panel `panel` along the line through `origin` along the unit `dir` (its chart),

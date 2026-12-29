@@ -11,7 +11,7 @@ use solidcraft_kernel::BoolOp;
 
 use crate::sheet::{FlatWork, TAB_ADDS_NOTHING, TAB_APART, TAB_CUT_AWAY, TAB_IN_BEND, TAB_OFF_SHEET, TAB_OVERLAPS, TAB_PAST_BEND, TAB_SEVERAL};
 use crate::sheet_surface::{Piece, RegionOrigins, compose_regions};
-use crate::sheet_surface_features::PieceMetal;
+use crate::sheet_surface_features::{FreeEdge, PieceMetal};
 use crate::{DocError, Result, SurfaceSheet};
 
 fn err<T>(msg: impl Into<String>) -> Result<T> {
@@ -42,6 +42,38 @@ fn tab_sketch_curve_owned(tab_feature: u64, id: &str) -> bool {
 }
 
 impl SurfaceSheet {
+    /// The free edge a tab sketch line names in the panel chart after the tab moves (#40861).
+    pub(crate) fn free_edge_for_tab_sketch_curve(&self, curve_key: &str) -> Option<FreeEdge> {
+        let (panel, a, b) = self.chart_edge_for_tab_sketch_curve(curve_key)?;
+        let far_face = self.far_face_on_tab_sketch_edge(panel, a, b).unwrap_or(false);
+        Some(FreeEdge { panel, a, b, far_face })
+    }
+
+    /// A tab rim saved as a plain sketch line id (`F2:side:l1`) before `side:F<tab>/l1` names land.
+    pub(crate) fn free_edge_for_tab_owned_sketch_line(&self, curve: &str) -> Option<FreeEdge> {
+        let key = self
+            .sketch_curves
+            .iter()
+            .find(|(_, id, _, _)| crate::sheet::is_tab_sketch_curve_id(id) && id.split_once('/').is_some_and(|(_, c)| c == curve))?
+            .1
+            .clone();
+        self.free_edge_for_tab_sketch_curve(&key)
+    }
+
+    fn far_face_on_tab_sketch_edge(&self, panel: usize, a: Vec2, b: Vec2) -> Option<bool> {
+        let place = crate::sheet_surface_profile::panel_place(self, panel).ok()?;
+        let mid = (a + b) * 0.5;
+        let t = self.sheet.thickness;
+        for far in [false, true] {
+            let z = if far { t } else { 0.0 };
+            let p = place.point(Vec3::new(mid.x, mid.y, z));
+            if matches!(self.free_edge_at(p), Ok(Some(e)) if e.panel == panel) {
+                return Some(far);
+            }
+        }
+        Some(false)
+    }
+
     /// A tab: the closed `regions` of a sketch in `plane` join the flat panel whose face (either
     /// side) the plane lies in, through the thickness. Where the plane lies in the faces of several
     /// panels, the one panel that takes them; which is never a matter of the panels' order, so a
