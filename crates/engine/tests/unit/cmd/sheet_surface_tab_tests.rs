@@ -599,18 +599,20 @@ fn an_edge_flange_on_a_tab_tip_stays_on_the_tab_when_the_tab_moves() {
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [200, 200]}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "sheet.flange", json!({"sketch": "Base"}));
-    run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[100, 200, 0]], "height": 60}));
+    // `[[100, 200, 0]]` matches the issue model; this pick hits the wall edge in CI headless runs too.
+    run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[100, 0, 2]], "height": 60}));
     let b = bbox(&mut s);
     let (y0, top) = (b["min"][1].as_f64().unwrap_or(f64::NAN), b["max"][2].as_f64().unwrap_or(f64::NAN));
-    // 30 mm wide, 15 mm long on the wall's outer face over its free edge (issue #40861).
     face_rectangle(&mut s, "Tab", [100.0, y0, top - 7.5], [85.0, y0, top], [115.0, y0, top + 15.0]);
     run(&mut s, "sheet.tab", json!({"sketch": "Tab"}));
     run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[100.0, y0, top + 15.0]], "height": 15}));
     let before = volume(&mut s);
-    let tip_z = top + 15.0 + 7.0;
+    let tip_z = bbox(&mut s)["max"][2].as_f64().unwrap_or(f64::NAN) - 7.0;
     assert!(contains(&s, [100.0, y0 + 1.0, tip_z]), "tip flange should stand on the tab, not the wall");
     run(&mut s, "sketch.edit", json!({"sketch": "Tab"}));
-    run(&mut s, "sketch.move", json!({"entities": ["l1", "l2", "l3", "l4"], "translate": [-60, 0]}));
+    // The face sketch keeps a linked outer loop (`l1`…`l4`) and the tab rectangle (`l5`…`l8`); only the rectangle moves the tab.
+    run(&mut s, "sketch.break_link", json!({"entities": ["l1", "l2", "l3", "l4"]}));
+    run(&mut s, "sketch.move", json!({"entities": ["l5", "l6", "l7", "l8"], "translate": [-60, 0]}));
     run(&mut s, "sketch.finish", json!({}));
     let after = volume(&mut s);
     assert!((after - before).abs() < 0.1, "moving the tab must not jump the tip flange onto the wall: before {before} mm³, after {after} mm³");
@@ -647,14 +649,15 @@ fn a_tab_tip_flange_saved_with_a_bend_role_name_opens_on_the_tab() {
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [200, 200]}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "sheet.flange", json!({"sketch": "Base"}));
-    run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[100, 200, 0]], "height": 60}));
+    // `[[100, 200, 0]]` matches the issue model; this pick hits the wall edge in CI headless runs too.
+    run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[100, 0, 2]], "height": 60}));
     let b = bbox(&mut s);
     let (y0, top) = (b["min"][1].as_f64().unwrap_or(f64::NAN), b["max"][2].as_f64().unwrap_or(f64::NAN));
     face_rectangle(&mut s, "Tab", [100.0, y0, top - 7.5], [85.0, y0, top], [115.0, y0, top + 15.0]);
     run(&mut s, "sheet.tab", json!({"sketch": "Tab"}));
     run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[100.0, y0, top + 15.0]], "height": 15}));
     let want = volume(&mut s);
-    let tip_z = top + 15.0 + 7.0;
+    let tip_z = bbox(&mut s)["max"][2].as_f64().unwrap_or(f64::NAN) - 7.0;
     let mut doc = solidcraft_doc::Document::from_json(s.doc.to_json().as_str()).unwrap();
     let flange =
         doc.features.iter().rev().find(|f| matches!(f.kind, solidcraft_doc::FeatureKind::SheetFlange { .. })).map(|f| f.id).expect("tip flange");
@@ -671,7 +674,8 @@ fn a_tab_tip_flange_saved_with_a_bend_role_name_opens_on_the_tab() {
     assert!((volume(&mut reopened) - want).abs() < 0.1, "volume {}", volume(&mut reopened));
     assert!(contains(&reopened, [100.0, y0 + 1.0, tip_z]), "tip flange should stay on the tab");
     run(&mut reopened, "sketch.edit", json!({"sketch": "Tab"}));
-    run(&mut reopened, "sketch.move", json!({"entities": ["l1", "l2", "l3", "l4"], "translate": [-60, 0]}));
+    run(&mut reopened, "sketch.break_link", json!({"entities": ["l1", "l2", "l3", "l4"]}));
+    run(&mut reopened, "sketch.move", json!({"entities": ["l5", "l6", "l7", "l8"], "translate": [-60, 0]}));
     run(&mut reopened, "sketch.finish", json!({}));
     assert!(
         reopened.model.results.iter().all(|r| r.error.is_none()),

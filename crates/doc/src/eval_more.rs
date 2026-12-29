@@ -1781,7 +1781,27 @@ fn edge_picks(f: &Feature, mb: &ModelBody, picks: &[crate::Position], warning: &
 /// asking for the edge to be picked again. `st` holds the sheet's body as the pick found it.
 fn surface_edge_pick(st: &ModelState, sk: &crate::SurfaceSheet, name: Option<&String>, p: Vec3) -> Result<crate::sheet_surface_features::FreeEdge> {
     match name.filter(|n| !n.is_empty()) {
-        Some(n) => named_free_edge(st, sk, n, p).ok_or_else(|| DocError::reselect(n.as_str())),
+        Some(n) => {
+            let live = st.surface_sheets.iter().find(|s| s.body == sk.body);
+            for sheet in live.into_iter().chain(std::iter::once(sk)) {
+                for curve in crate::sheet::plain_sketch_curve_ids_in_model_edge_name(n) {
+                    if let Some(edge) = sheet.free_edge_for_tab_owned_sketch_line(&curve) {
+                        return Ok(edge);
+                    }
+                }
+                if let Some(key) = crate::sheet::tab_sketch_curve_key_in_edge_name(n) {
+                    if let Some(edge) = sheet.free_edge_for_tab_sketch_curve(key) {
+                        return Ok(edge);
+                    }
+                }
+            }
+            if let Some((mid, at)) = tab_owned_sketch_line_edge_hit(st, sk, n) {
+                if let Some(edge) = sk.free_edge_at(mid.unwrap_or(at)).ok().flatten() {
+                    return Ok(edge);
+                }
+            }
+            named_free_edge(st, sk, n, p).ok_or_else(|| DocError::reselect(n.as_str()))
+        }
         None => sk.free_edge_at(p)?.ok_or_else(|| in_a_corner(sk, p).unwrap_or_else(|| DocError::Invalid("pick a free edge of the sheet".into()))),
     }
 }
@@ -1801,16 +1821,43 @@ fn in_a_corner(sk: &crate::SurfaceSheet, p: Vec3) -> Option<DocError> {
 /// said. The middle is read only where the body's edge of that index passes through the point the
 /// name found (the mesh's edges are the B-rep's, in its order).
 fn named_free_edge(st: &ModelState, sk: &crate::SurfaceSheet, name: &str, near: Vec3) -> Option<crate::sheet_surface_features::FreeEdge> {
+    for curve in crate::sheet::plain_sketch_curve_ids_in_model_edge_name(name) {
+        if let Some(edge) = sk.free_edge_for_tab_owned_sketch_line(&curve) {
+            return Some(edge);
+        }
+    }
+    if let Some(key) = crate::sheet::tab_sketch_curve_key_in_edge_name(name) {
+        if let Some(edge) = sk.free_edge_for_tab_sketch_curve(key) {
+            return Some(edge);
+        }
+    }
     let (mid, at) = named_edge_at(st, sk, name, near)?;
-    mid.and_then(|mid| sk.free_edge_at(mid).ok().flatten()).or_else(|| sk.free_edge_at(at).ok().flatten())
+    mid.and_then(|m| sk.free_edge_at(m).ok().flatten()).or_else(|| sk.free_edge_at(at).ok().flatten())
 }
 
 /// Where the model's edge name `name` finds the edge of sheet `sk`'s body nearest `near` (see
 /// [`named_free_edge`]): the edge's middle, where the body's edge of that index passes through
 /// the point the name found, and that point.
 fn named_edge_at(st: &ModelState, sk: &crate::SurfaceSheet, name: &str, near: Vec3) -> Option<(Option<Vec3>, Vec3)> {
+    if let Some(hit) = tab_owned_sketch_line_edge_hit(st, sk, name) {
+        return Some(hit);
+    }
     let body = st.body(&sk.body)?;
     locate_sheet_edge_hit(body, name, near).or_else(|| legacy_tab_flange_edge_hit(sk, body, name, near))
+}
+
+fn tab_owned_sketch_line_edge_hit(st: &ModelState, sk: &crate::SurfaceSheet, name: &str) -> Option<(Option<Vec3>, Vec3)> {
+    for curve in crate::sheet::plain_sketch_curve_ids_in_model_edge_name(name) {
+        if let Some(edge) = sk.free_edge_for_tab_owned_sketch_line(&curve) {
+            let place = crate::sheet_surface_profile::panel_place(sk, edge.panel).ok()?;
+            let mid_2d = (edge.a + edge.b) * 0.5;
+            let z = if edge.far_face { sk.sheet.thickness } else { 0.0 };
+            let mid = place.point(cad_values::Vec3::new(mid_2d.x, mid_2d.y, z));
+            let _ = st.body(&sk.body)?;
+            return Some((Some(mid), mid));
+        }
+    }
+    None
 }
 
 /// Bend-role edge names saved before tab sketch curves renamed rims (#40861).
@@ -1839,6 +1886,14 @@ fn legacy_tab_flange_edge_hit(sk: &crate::SurfaceSheet, body: &ModelBody, saved:
 
 /// [`named_edge_at`]'s locate: the edge's middle when the hit lies on the edge, and the hit.
 fn locate_sheet_edge_hit(body: &ModelBody, name: &str, near: Vec3) -> Option<(Option<Vec3>, Vec3)> {
+    let edges = crate::naming::edge_name_index(body);
+    if let Some(i) = edges.find_exact(name) {
+        let mid = solidcraft_kernel::edge_middle(&body.body, i).ok().flatten()?;
+        return Some((Some(mid), mid));
+    }
+    if crate::sheet::tab_sketch_curve_key_in_edge_name(name).is_some() {
+        return None;
+    }
     let hit = crate::naming::locate_edge(body, name, near).ok()?;
     let reach = crate::name_lookup::pick_reach(body);
     let on_it = solidcraft_kernel::edge_distance(&body.body, hit.edge, hit.point).ok().flatten().is_some_and(|d| d <= reach);
